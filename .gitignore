@@ -1,3 +1,7 @@
 .env
 node_modules/
 kingdom-sounds-ai/
+
+*.bak
+*.backup
+server.log

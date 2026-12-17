@@ -320,6 +320,11 @@ async function generateSong() {
         return;
     }
 
+    if (currentMode === "lyrics" && !lyrics.trim()) {
+        alert("Please enter your lyrics for My Lyrics mode.");
+        return;
+    }
+
     const button = document.querySelector(".generate-btn");
     let status = document.getElementById("generationStatus");
 
@@ -330,45 +335,83 @@ async function generateSong() {
     }
 
     button.disabled = true;
+    status.replaceChildren();
     status.textContent = "Preparing your music request...";
 
-    const musicPrompt = [
-        prompt,
-        lyrics ? "Lyrics: " + lyrics : "",
-        "Creation mode: " + currentMode,
-        "Vocal: " + vocal,
-        "Music style: " + genre
-    ].filter(Boolean).join("\n");
-
     try {
-        status.textContent = "Generating your music. Please wait...";
-
         const response = await fetch("/api/generate", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ prompt: musicPrompt, durationSeconds })
+            body: JSON.stringify({
+                prompt,
+                lyrics,
+                vocal,
+                genre,
+                mode: currentMode,
+                durationSeconds
+            })
         });
 
-        if (!response.ok) {
-            const error = await response.json();
-            throw new Error(error.error || "Music generation failed.");
+        const result = await response.json();
+
+        if (!response.ok || !result.taskId) {
+            throw new Error(result.error || "Could not start music generation.");
         }
 
-        const audioBlob = await response.blob();
-        const audioUrl = URL.createObjectURL(audioBlob);
+        const taskId = result.taskId;
+        status.textContent = "Your music is being created. Please wait...";
 
-        status.textContent = "Your music is ready!";
+        let attempts = 0;
+        const maxAttempts = 120;
 
-        const audio = document.createElement("audio");
-        audio.controls = true;
-        audio.src = audioUrl;
-        status.appendChild(audio);
+        while (attempts < maxAttempts) {
+            await new Promise(resolve => setTimeout(resolve, 4000));
+            attempts++;
 
-        const download = document.createElement("a");
-        download.href = audioUrl;
-        download.download = "kingdom-song.mp3";
-        download.textContent = "Download Your Song";
-        status.appendChild(download);
+            const check = await fetch(
+                "/api/generate/" + encodeURIComponent(taskId)
+            );
+
+            const progress = await check.json();
+
+            if (!check.ok) {
+                throw new Error(progress.error || "Could not check generation progress.");
+            }
+
+            if (progress.status === "success" && progress.audioUrl) {
+                status.replaceChildren();
+
+                const message = document.createElement("p");
+                message.textContent = "Your music is ready!";
+                status.appendChild(message);
+
+                const audio = document.createElement("audio");
+                audio.controls = true;
+                audio.src = progress.audioUrl;
+                audio.style.display = "block";
+                audio.style.width = "100%";
+                status.appendChild(audio);
+
+                const download = document.createElement("a");
+                download.href = progress.audioUrl;
+                download.download = "kingdom-song.mp3";
+                download.textContent = "Download Your Song";
+                download.style.display = "inline-block";
+                download.style.marginTop = "12px";
+                status.appendChild(download);
+
+                return;
+            }
+
+            if (progress.status === "fail") {
+                throw new Error(progress.error || "Music generation failed.");
+            }
+
+            status.textContent =
+                "Creating your music... Please wait. (" + attempts + ")";
+        }
+
+        throw new Error("Generation is taking longer than expected. Please check again later.");
 
     } catch (error) {
         status.textContent = "Error: " + error.message;
